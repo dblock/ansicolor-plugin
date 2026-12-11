@@ -72,9 +72,25 @@ Tips:
 - The trimmed view at `/job/colors/1/console` and the full view at `/job/colors/1/consoleFull` render differently, so check both for console changes.
 - For quick edits without a container, `mvn hpi:run` starts Jenkins with the plugin on `http://localhost:8080/jenkins`.
 
+## Integration Tests
+
+The tests in `src/test` run in one JVM with fake or minimal plugins. [`integration`](integration) holds scenarios that run a real Jenkins in a container, with the real plugins that the colors have to work with, and check what a browser shows in the console. They catch problems that the other tests cannot, such as a decorating plugin that buffers lines, or an annotator of another plugin that closes tags in the wrong place.
+
+```sh
+mvn package -DskipTests
+pip install playwright
+playwright install chromium
+python3 integration/run.py --hpi target/ansicolor.hpi --jobs 4
+```
+
+- `--scenario <name>` runs one scenario, `--list` lists them, `--jenkins <tag>` picks the `jenkins/jenkins` image, such as `2.504.3-jdk21` for the minimum supported version, and `--keep` leaves the containers running to look at them.
+- Each scenario writes `results/<name>/` with `screenshot.png`, `console.txt`, `console.html` and `result.json`. The `Integration` workflow runs every scenario as a separate job, in parallel, and uploads these files as artifacts, so a failing run shows what the console looked like.
+- Add a scenario to [`integration/scenarios.py`](integration/scenarios.py) with the plugins, the job and the checks, and add an entry for it to `.github/workflows/integration.yml`; the workflow checks that the two lists match. Mark a scenario with `xfail` and the reason when it covers a known problem that is fixed elsewhere; it is reported as xfail until it passes.
+- Every fix for something that only shows in a real Jenkins needs a scenario that fails without it.
+
 ## Screenshots
 
-A change to what the console shows needs before and after screenshots in the pull request description, taken of the same job. Take the before screenshot from a container with a plugin built from `master`, and the after screenshot from one built from your branch, as described above. A browser automation tool such as Playwright works: open `/job/<name>/1/consoleFull`, wait for the output, and clip the screenshot to the console, with the same viewport for both.
+A change to what the console shows needs before and after screenshots in the pull request description, taken of the same job. Take the before screenshot from a container with a plugin built from `master`, and the after screenshot from one built from your branch, as described above. The scenarios of the integration tests already save screenshots; for anything else a browser automation tool such as Playwright works: open `/job/<name>/1/consoleFull`, wait for the output, and clip the screenshot to the console, with the same viewport for both.
 
 Show the colored lines and the lines around them, use synthetic text such as test names, and leave out hostnames, user names and secrets. Upload the images from the command line, or drag them into the description, and put them under a `### Screenshots` heading with a one-line caption each, so a reviewer can see what changed without running it. The `github-images` skill in the agent instructions does this for coding agents. Changes with no visible effect need no screenshots.
 

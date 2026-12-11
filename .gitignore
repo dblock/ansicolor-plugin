@@ -24,3 +24,5 @@ pom.xml.releaseBackup
 release.properties
 
 
+results/
+__pycache__/

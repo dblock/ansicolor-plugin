@@ -1,0 +1,91 @@
+name: Integration
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  package:
+    name: Package
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Check Scenarios
+        run: python3 integration/run.py --verify-workflow .github/workflows/integration.yml
+      - name: Set Up Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Build Plugin
+        run: mvn --batch-mode package -DskipTests -Dspotbugs.skip=true
+      - name: Upload Plugin
+        uses: actions/upload-artifact@v7
+        with:
+          name: ansicolor-hpi
+          path: target/ansicolor.hpi
+          if-no-files-found: error
+
+  scenarios:
+    name: ${{ matrix.entry.scenario }} on ${{ matrix.entry.jenkins }}
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        entry:
+          - { scenario: step, jenkins: lts-jdk21 }
+          - { scenario: options, jenkins: lts-jdk21 }
+          - { scenario: wrap-block, jenkins: lts-jdk21 }
+          - { scenario: freestyle, jenkins: lts-jdk21 }
+          - { scenario: timestamper-installed-not-used, jenkins: lts-jdk21 }
+          - { scenario: timestamper-all-pipelines, jenkins: lts-jdk21 }
+          - { scenario: timestamps-block, jenkins: lts-jdk21 }
+          - { scenario: timestamper-default-colors, jenkins: lts-jdk21 }
+          - { scenario: timestamper-default-colors-declarative, jenkins: lts-jdk21 }
+          - { scenario: timestamps-block-default-colors, jenkins: lts-jdk21 }
+          - { scenario: line-numbers, jenkins: lts-jdk21 }
+          - { scenario: logstash-installed, jenkins: lts-jdk21 }
+          - { scenario: pipeline-maven-installed, jenkins: lts-jdk21 }
+          - { scenario: kubernetes-installed, jenkins: lts-jdk21 }
+          - { scenario: live-console, jenkins: lts-jdk21 }
+          - { scenario: step, jenkins: 2.504.3-jdk21 }
+          - { scenario: timestamper-all-pipelines, jenkins: 2.504.3-jdk21 }
+          - { scenario: line-numbers, jenkins: 2.504.3-jdk21 }
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Download Plugin
+        uses: actions/download-artifact@v8
+        with:
+          name: ansicolor-hpi
+      - name: Set Up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+      - name: Install Browser
+        run: |
+          pip install playwright
+          playwright install --with-deps chromium
+      - name: Run Scenario
+        run: python3 integration/run.py --hpi ansicolor.hpi --scenario ${{ matrix.entry.scenario }} --jenkins ${{ matrix.entry.jenkins }} --out results
+      - name: Upload Results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: results-${{ matrix.entry.scenario }}-${{ matrix.entry.jenkins }}
+          path: results
+          if-no-files-found: ignore
