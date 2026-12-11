@@ -158,7 +158,7 @@ def run_scenario(name, args, port):
         open(os.path.join(work, "job.groovy"), "w").write(job_groovy(spec))
         open(os.path.join(work, "Dockerfile"), "w").write(DOCKERFILE.format(jenkins=args.jenkins, plugins=" ".join(spec["plugins"])))
         subprocess.run(["docker", "build", "-q", "-t", container, work], check=True, stdout=subprocess.DEVNULL)
-        subprocess.run(["docker", "rm", "-f", container], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run(["docker", "rm", "-f", "-v", container], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         subprocess.run(["docker", "run", "-d", "--name", container, "-p", f"{port}:8080", container], check=True, stdout=subprocess.DEVNULL)
         jenkins = Jenkins(port)
         jenkins.wait_until_up()
@@ -200,7 +200,7 @@ def run_scenario(name, args, port):
         open(os.path.join(out, "jenkins.log"), "w").write(logs.stdout + logs.stderr)
     finally:
         if not args.keep:
-            subprocess.run(["docker", "rm", "-f", container], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.run(["docker", "rm", "-f", "-v", container], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         shutil.rmtree(work, ignore_errors=True)
     if spec.get("xfail") and not result.get("error"):
         result["status"] = "xfail" if result["status"] == "fail" else "xpass"

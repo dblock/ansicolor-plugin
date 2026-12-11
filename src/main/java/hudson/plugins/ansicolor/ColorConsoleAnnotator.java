@@ -36,7 +36,9 @@ import jenkins.model.Jenkins;
 import org.apache.commons.io.output.CountingOutputStream;
 import org.apache.commons.text.StringEscapeUtils;
 import org.jenkinsci.plugins.workflow.actions.ArgumentsAction;
+import org.jenkinsci.plugins.workflow.flow.FlowExecution;
 import org.jenkinsci.plugins.workflow.flow.FlowExecutionOwner;
+import org.jenkinsci.plugins.workflow.graph.BlockEndNode;
 import org.jenkinsci.plugins.workflow.graph.FlowNode;
 import org.jenkinsci.plugins.workflow.graph.StepNode;
 import org.jenkinsci.plugins.workflow.steps.StepDescriptor;
@@ -48,8 +50,10 @@ import java.io.OutputStream;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.logging.Level;
 import java.util.logging.Logger;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -62,6 +66,8 @@ final class ColorConsoleAnnotator extends ConsoleAnnotator<Object> {
     private static final long serialVersionUID = 1;
 
     private static final Factory FACTORY = new Factory();
+
+    private static final Pattern NEW_NODE = Pattern.compile("<span class=\"pipeline-new-node\"[^>]*? nodeId=\"(\\d+)\"");
 
     private static final Pattern TIMESTAMP_PREFIX = Pattern.compile("^\\[\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z] ");
 
@@ -91,23 +97,40 @@ final class ColorConsoleAnnotator extends ConsoleAnnotator<Object> {
         if (run == null) {
             return this;
         }
-        final ColorizedAction colorizedAction = lineNo == 1
-            ? ColorizedAction.parseAction(text.getText(), lineNo, run, lineIdentifier)
-            : ColorizedAction.parseAction(text, run);
-        switch (colorizedAction.getCommand()) {
-            case START:
-            case CURRENT:
-                colorMapName = colorizedAction.getColorMapName();
-                break;
-            case STOP:
-                return FACTORY.newInstance(context, lineNo);
-            case IGNORE:
-                return this;
-            default:
-                if (colorMapName == null) {
-                    colorMapName = defaultColorMapName;
+        if (run instanceof FlowExecutionOwner.Executable) {
+            // The Pipeline marks every node it logs, such as the start and the end of a block, with a note. The color map is the one
+            // of the ansiColor block that encloses the node, which the flow graph knows, so the log needs no marker of ours.
+            final Matcher node = NEW_NODE.matcher(text.toString(true));
+            if (node.find()) {
+                final String nodeColorMapName = nodeColorMapName(run, node.group(1));
+                if (!Objects.equals(nodeColorMapName, colorMapName)) {
+                    colorMapName = nodeColorMapName;
+                    openTags = Collections.emptyList();
                 }
-                break;
+                return this;
+            }
+            if (colorMapName == null) {
+                colorMapName = defaultColorMapName;
+            }
+        } else {
+            final ColorizedAction colorizedAction = lineNo == 1
+                ? ColorizedAction.parseAction(text.getText(), lineNo, run, lineIdentifier)
+                : ColorizedAction.parseAction(text, run);
+            switch (colorizedAction.getCommand()) {
+                case START:
+                case CURRENT:
+                    colorMapName = colorizedAction.getColorMapName();
+                    break;
+                case STOP:
+                    return FACTORY.newInstance(context, lineNo);
+                case IGNORE:
+                    return this;
+                default:
+                    if (colorMapName == null) {
+                        colorMapName = defaultColorMapName;
+                    }
+                    break;
+            }
         }
         if (colorMapName == null) {
             return this;
@@ -216,6 +239,24 @@ final class ColorConsoleAnnotator extends ConsoleAnnotator<Object> {
     }
 
     @CheckForNull
+    private static String nodeColorMapName(Run<?, ?> run, String nodeId) {
+        if (Jenkins.get().getPlugin("workflow-api") == null || !(run instanceof FlowExecutionOwner.Executable)) {
+            return null;
+        }
+        try {
+            final FlowExecution execution = ((FlowExecutionOwner.Executable) run).asFlowExecutionOwner().get();
+            FlowNode node = execution.getNode(nodeId);
+            if (node instanceof BlockEndNode) {
+                node = ((BlockEndNode<?>) node).getStartNode();
+            }
+            return node == null ? null : Factory.enclosingColorMapName(node);
+        } catch (IOException | RuntimeException e) {
+            LOGGER.log(Level.WARNING, "Could not find the color map of node " + nodeId + ".", e);
+            return null;
+        }
+    }
+
+    @CheckForNull
     private static Run<?, ?> runOf(Object context) {
         LOGGER.log(Level.FINE, "context={0}", context);
         if (context instanceof Run) {
@@ -261,7 +302,7 @@ final class ColorConsoleAnnotator extends ConsoleAnnotator<Object> {
          * Finds the color map of the innermost ansiColor block enclosing a step, when only the log of that step is being rendered.
          */
         @CheckForNull
-        private static String enclosingColorMapName(Object context) {
+        static String enclosingColorMapName(Object context) {
             if (!(context instanceof FlowNode) || Jenkins.get().getPlugin("workflow-api") == null) {
                 return null;
             }
